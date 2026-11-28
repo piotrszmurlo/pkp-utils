@@ -21,7 +21,7 @@ Personal tool for one PKP Intercity account. It fetches the user's tickets from 
 ## Status (2026-11-28)
 
 - Running: the sync works end to end. It was tested with a temporary future event: create, update, delete, and restoring a deleted id.
-- Not yet seen: a real upcoming ticket (the account has none yet), multi-segment trips, and `biletTyp` 2/4 (other ticket kinds).
+- Verified with 5 real upcoming tickets. Not yet seen: multi-segment trips and `biletTyp` 4 (other ticket kinds).
 - Later: push alerts for delays (ntfy), as a separate step.
 
 ## Intercity API
@@ -45,7 +45,7 @@ This is the web app's internal API, which is undocumented. It was reverse-engine
 
 | `metoda` | Params | Returns |
 |---|---|---|
-| `pobierzIdentyfikatoryBiletow` | `biletTyp` (1 single, 2/4 other kinds), `historia` 0 upcoming / 1 past, `listaTyp: 2`, `wynikowNaStronie`, `numerStrony`, `sortowanie: 0` | `identyfikatory[]`: `transakcjaNr`, `biletSeria`, `biletNr`, `waznoscBiletuOd`, `stacjaOd[]`, `stacjaDo[]`, `nrPociagu[]`, `klasa`, `zwrocony`, `anulowany`, `oplacony`; plus `paginacja` |
+| `pobierzIdentyfikatoryBiletow` | `biletTyp` (1 single, 2/4 other kinds), `historia` 0 upcoming / 1 past, `listaTyp` 0 active / 2 refunded (2 is NOT the main list), `wynikowNaStronie`, `numerStrony`, `sortowanie: 0` | `identyfikatory[]`: `transakcjaNr`, `biletSeria`, `biletNr`, `waznoscBiletuOd`, `stacjaOd[]`, `stacjaDo[]`, `nrPociagu[]`, `klasa`, `zwrocony`, `anulowany`, `oplacony`; plus `paginacja` |
 | `pobierzBilet` | `transakcjaNr`, `biletSeria`, `biletNr`, `biletKod` | ticket details (carriage, seat). Not yet inspected. |
 | `pobierzBiletPDF` | `biletSeria`, `biletNr`, `biletJezyk: "PL"` | PDF |
 

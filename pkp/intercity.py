@@ -48,14 +48,19 @@ def call(metoda, **params):
         raise RuntimeError(f"{metoda}: {res['bledy']}")
     return res
 
-def ticket_ids(history=False, kinds=(1, 2, 4)):
-    out = []
+def ticket_ids(history=False, kinds=(1, 4)):
+    """listaTyp 0 = active tickets; 2 = refunded ones. biletTyp 1 = single tickets, 4 = other kinds."""
+    out, seen = [], set()
     for kind in kinds:
         page = 1
         while True:
             res = call("pobierzIdentyfikatoryBiletow", biletTyp=kind, historia=int(history), wynikowNaStronie=50,
-                       listaTyp=2, sortowanie=0, numerStrony=page)
-            out += res.get("identyfikatory") or []
+                       listaTyp=0, sortowanie=0, numerStrony=page)
+            for i in res.get("identyfikatory") or []:
+                key = (i["transakcjaNr"], i["biletNr"])
+                if key not in seen:
+                    seen.add(key)
+                    out.append(i)
             if page >= (res.get("paginacja") or {}).get("wszystkichStron", 0):
                 break
             page += 1
