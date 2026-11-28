@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch PKP Intercity trains for delays every 2 min
+
+[Timer]
+OnCalendar=*:0/2
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

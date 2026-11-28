@@ -5,19 +5,48 @@
   sync.py --dry-run  print the events that would be written (no Google access needed)
   sync.py --dry-run --history   same, using past tickets (handy for testing)
 """
-import argparse, base64, sys
-from datetime import datetime
+import argparse, base64, copy, sys, time
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
-from pkp import intercity, png, events as ev
+from pkp import intercity, png, store, events as ev
+
+STATIONS_MAX_AGE = 7 * 86400
 
 def wanted_events(history):
     out = {}
     for ident in intercity.ticket_ids(history=history):
         if not ev.active(ident):
             continue
-        for e, code in ev.build(ident, intercity.ticket(ident)):
-            out[e["id"]] = (e, code)
+        for e, code, trip in ev.build(ident, intercity.ticket(ident)):
+            out[e["id"]] = (e, code, trip)
     return out
+
+def eva_codes():
+    """Ticket station code -> EVA code (what the route call takes), cached in data/stations.json."""
+    cached = store.load_or("stations.json", None)
+    if not cached or time.time() - cached["saved_at"] > STATIONS_MAX_AGE:
+        try:
+            cached = {"saved_at": time.time(), "eva": {str(s["kod"]): s["kodEVA"] for s in intercity.stations()}}
+            store.save("stations.json", cached)
+        except Exception as e:  # delays.py reports trips it can't watch; the sync itself doesn't need this
+            print(f"warning: station list: {e}", file=sys.stderr)
+            if not cached:
+                return {}
+    return cached["eva"]
+
+def write_trips(want):
+    """data/trips.json: what delays.py watches. Each trip carries its base event (before the delay note), so
+    delays.py can render the same event the sync would. Trips that ended in the last 12 h are kept, since
+    Intercity may move a ticket to history while its train is still running."""
+    eva = eva_codes()
+    now = datetime.now(ZoneInfo(ev.TZ)).replace(tzinfo=None)
+    keep_after = (now - timedelta(hours=12)).isoformat()
+    trips = {t["id"]: t for t in store.load_or("trips.json", {"trips": []})["trips"]
+             if t["arr"] >= keep_after and t["id"] not in want}
+    for e, _, trip in want.values():
+        trips[e["id"]] = {**trip, "from_eva": eva.get(str(trip["from_code"])), "to_eva": eva.get(str(trip["to_code"])),
+                          "event": e}
+    store.save("trips.json", {"trips": sorted(trips.values(), key=lambda t: t["dep"])})
 
 def attach_codes(cal, cid, want):
     """Keep one Drive image of the ticket's 2D code per upcoming event, attached to it.
@@ -26,7 +55,7 @@ def attach_codes(cal, cid, want):
     now = datetime.now(ZoneInfo(ev.TZ)).replace(tzinfo=None).isoformat()
     files = cal.code_files()
     keep = set()
-    for e, code in want.values():
+    for e, code, _ in want.values():
         key = e["extendedProperties"]["private"]["pkpKey"]
         if not code or e["end"]["dateTime"] < now:
             continue
@@ -59,7 +88,7 @@ def main():
         print(f"LOGIN REQUIRED: {e}", file=sys.stderr)
         return 3
     if a.dry_run:
-        for e, _ in want.values():
+        for e, _, _ in want.values():
             print(f"{e['start']['dateTime']}  {e['summary']}\n    " + e["description"].replace("\n", "\n    ") + "\n")
         print(f"{len(want)} event(s)")
         return 0
@@ -71,9 +100,13 @@ def main():
         print(f"GOOGLE LOGIN REQUIRED: {e}", file=sys.stderr)
         return 4
     codes_removed = attach_codes(cal, cid, want) if cal.has_drive() else 0
+    write_trips(want)
+    delays = store.load_or("delays.json", {})
     existing = {e["id"]: e for e in cal.future_events(cid)}
     created = updated = deleted = 0
-    for eid, (e, _) in want.items():
+    now = datetime.now(ZoneInfo(ev.TZ)).replace(tzinfo=None).isoformat()
+    for eid, (base, _, _) in want.items():
+        e = ev.seal(ev.annotate(copy.deepcopy(base), delays.get(eid)))
         old = existing.get(eid)
         if old and old.get("extendedProperties", {}).get("private", {}).get("pkpHash") == e["extendedProperties"]["private"]["pkpHash"]:
             continue
@@ -81,6 +114,8 @@ def main():
         created += old is None
         updated += old is not None
     for eid in existing.keys() - want.keys():
+        if existing[eid].get("start", {}).get("dateTime", "")[:19] < now:
+            continue  # already departed: can't be refunded any more, the ticket just moved to history
         cal.delete(cid, eid)  # refunded, cancelled or otherwise gone
         deleted += 1
     print(f"sync ok: {len(want)} upcoming, {created} created, {updated} updated, {deleted} deleted, "

@@ -146,6 +146,10 @@ class Calendar:
                 raise
         return self._req("POST", base + "?supportsAttachments=true", json_body=event)
 
+    def patch(self, cid, event_id, fields):
+        return self._req("PATCH", f"/calendars/{urllib.parse.quote(cid)}/events/{event_id}?supportsAttachments=true",
+                         json_body=fields)
+
     def clear_attachments(self, cid, event_id):
         try:
             self._req("PATCH", f"/calendars/{urllib.parse.quote(cid)}/events/{event_id}?supportsAttachments=true",

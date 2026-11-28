@@ -5,6 +5,7 @@ from .http import request
 
 SSO = "https://sso.intercity.pl/oauth_server"
 API = "https://api-gateway.intercity.pl/server/private/endpoint/Sprzedaz"
+PUBLIC = "https://api-gateway.intercity.pl/server/public/endpoint"
 CLIENT_BASIC = "ZWljXzI6QGRtaW4hU3pjeg=="  # public eic_2 client credential from the web app bundle
 DEVICE = "956"
 # Akamai hangs requests that don't look like a browser.
@@ -16,6 +17,7 @@ HEADERS = {
     "Referer": "https://ebilet.intercity.pl/",
 }
 READ_ONLY = {"pobierzIdentyfikatoryBiletow", "pobierzBilet", "pobierzBiletPDF"}
+PUBLIC_READ_ONLY = {"pobierzStacje": "Aktualizacja", "pobierzTrasePrzejazdu": "Pociagi"}  # metoda -> endpoint; no login
 
 class LoginRequired(Exception):
     pass
@@ -69,3 +71,23 @@ def ticket_ids(history=False, kinds=(1, 4)):
 def ticket(ident):
     return call("pobierzBilet", transakcjaNr=ident["transakcjaNr"], biletSeria=ident["biletSeria"],
                 biletNr=ident["biletNr"], biletKod=ident.get("biletPodstawowyKod"))
+
+def public_call(metoda, timeout=30, **params):
+    """Call a public (no login) read-only method."""
+    endpoint = PUBLIC_READ_ONLY[metoda]
+    body = {**params, "urzadzenieNr": DEVICE, "metoda": metoda}
+    res = request("POST", f"{PUBLIC}/{endpoint}", json_body=body, headers=HEADERS, timeout=timeout)
+    if res.get("bledy"):
+        raise RuntimeError(f"{metoda}: {res['bledy']}")
+    return res
+
+def stations():
+    """All stations: kod (the code tickets use), nazwa, kodEVA, kodPOS, coordinates."""
+    return public_call("pobierzStacje", ostatniaAktualizacjaData="2000-01-01 00:00:00.000")["stacje"]
+
+def train_route(departure, train_no, from_eva, to_eva, timeout=15):
+    """The train's stops between two stations, with platforms and actual times once it runs
+    (the web app's "your train on the map"). departure: '2026-11-28T08:53:00'."""
+    res = public_call("pobierzTrasePrzejazdu", timeout=timeout, jezyk="PL", dataWyjazdu=departure,
+                      numerPociagu=int(train_no), stacjaWyjazdu=int(from_eva), stacjaPrzyjazdu=int(to_eva))
+    return res.get("trasePrzejezdu") or {}

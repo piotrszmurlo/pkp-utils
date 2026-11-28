@@ -24,7 +24,8 @@ def active(ident):
     return not ident.get("zwrocony") and not ident.get("anulowany") and ident.get("oplacony", 1)
 
 def build(ident, detail):
-    """Return [(event, code)] where code is the ticket's base64 2D-code PNG (kod2D) or None."""
+    """Return [(event, code, trip)]: code is the ticket's base64 2D-code PNG (kod2D) or None,
+    trip is what delays.py needs to watch the segment's train."""
     events = []
     for b in detail.get("bilety") or []:
         for i, seg in enumerate(b.get("odcinki") or []):
@@ -73,7 +74,12 @@ def build(ident, detail):
                 "reminders": {"useDefault": False, "overrides": [{"method": "popup", "minutes": REMINDER_MIN}]},
                 "extendedProperties": {"private": {"pkpKey": key}},
             }
-            events.append((seal(event), b.get("kod2D") or None))
+            trip = {"id": event["id"], "ticket": f"{b.get('transakcjaNr')}-{b.get('biletNr')}", "seg": i,
+                    "train": train, "train_no": seg.get("pociagNr"), "from": frm, "to": to,
+                    "from_code": seg.get("stacjaOdKod"), "to_code": seg.get("stacjaDoKod"),
+                    "dep": event["start"]["dateTime"], "arr": event["end"]["dateTime"], "class": seg.get("klasa"),
+                    "seats": [{"car": str(m.get("wagonNr")), "seat": str(m.get("miejsceNr"))} for m in seats]}
+            events.append((seal(event), b.get("kod2D") or None, trip))
     return events
 
 def event_id(key):
@@ -84,4 +90,33 @@ def seal(event):
     p = event["extendedProperties"]["private"]
     p.pop("pkpHash", None)
     p["pkpHash"] = hashlib.sha1(json.dumps(event, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
+    return event
+
+# --- live delay note (state written by delays.py into data/delays.json) ---
+
+DELAY_SHOWN_MIN = 5
+
+def _hm(iso, plus=0):
+    from datetime import datetime, timedelta
+    return (datetime.fromisoformat(iso) + timedelta(minutes=plus)).strftime("%H:%M")
+
+def annotate(event, st):
+    """Add the train's live state to an event: '+12 min · ' in the title, expected times and platform
+    on top of the description. Deterministic in (event, st), so sync and delays.py render the same text."""
+    if not st or not st.get("seen"):
+        return event
+    dep, arr = st.get("dep_delay") or 0, st.get("arr_delay") or 0
+    shown = arr if st.get("boarded") else dep
+    if st.get("cancelled"):
+        event["summary"] = "❌ ODWOŁANY · " + event["summary"]
+    elif shown >= DELAY_SHOWN_MIN:
+        event["summary"] = f"+{shown} min · " + event["summary"]
+    s, e = event["start"]["dateTime"], event["end"]["dateTime"]
+    where = ", ".join(x for x in (st.get("platform") and f"peron {st['platform']}", st.get("track") and f"tor {st['track']}") if x)
+    lines = [f"⏱ Odjazd {_hm(s)}" + (f" → {_hm(s, dep)} (+{dep})" if dep else " planowo") + (f" · {where}" if where else ""),
+             f"⏱ Przyjazd {_hm(e)}" + (f" → {_hm(e, arr)} (+{arr})" if arr else " planowo")]
+    if st.get("arrived"):
+        lines[1] += " · przyjechał"
+    lines += [f"⚠️ {m}" for m in st.get("messages") or []]
+    event["description"] = "\n".join(lines) + "\n\n" + event["description"]
     return event

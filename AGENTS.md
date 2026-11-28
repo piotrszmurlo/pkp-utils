@@ -1,13 +1,26 @@
 # pkp-utils
 
-Personal tool for one PKP Intercity account. It fetches the user's tickets from ebilet.intercity.pl and syncs them into a dedicated Google Calendar ("Pociągi"). Each train segment becomes one event with the carriage, seat, reservation number and refund deadline, plus a 1 h popup reminder and the ticket's Aztec code attached as an image. It runs on this laptop, so alerts and token refresh work only while the laptop is awake. The user works remotely from the T3 mobile app, so every step has to run headless on this machine. Ask for credentials with `request_secret` (`delivery: "file"`), never in chat.
+Personal tool for one PKP Intercity account. It fetches the user's tickets from ebilet.intercity.pl and syncs them into a dedicated Google Calendar ("Pociągi"). Each train segment becomes one event with the carriage, seat, reservation number and refund deadline, plus a 1 h popup reminder and the ticket's Aztec code attached as an image. It runs on this machine, which stays on most of the time. The user works remotely from the T3 mobile app, so every step has to run headless here. Ask for credentials with `request_secret` (`delivery: "file"`), never in chat.
 
 ## Layout and running
 
 - `sync.py` is the entry point. Use `--dry-run` to print events without touching Google, and add `--history` to build them from past tickets for testing. It exits with 3 when the Intercity login is needed and 4 when the Google one is.
 - `pkp/intercity.py` is the read-only API client. `pkp/events.py` turns a ticket into events. `pkp/gcal.py` is the Google Calendar client.
 - `systemd/pkp-sync.{service,timer}` runs it every 3 hours (00:00, 03:00, …; missed runs catch up after wake). Both are symlinked into `~/.config/systemd/user/` and the timer is enabled. Logs: `journalctl --user -u pkp-sync`.
-- Event ids are `pkp` + sha1(transakcjaNr-biletNr-segment). A sync upserts every wanted event and deletes the calendar's future events that are no longer wanted. Refunded and cancelled tickets drop out this way.
+- Event ids are `pkp` + sha1(transakcjaNr-biletNr-segment). A sync upserts every wanted event and deletes the calendar's future events that are no longer wanted, except ones that already departed. Refunded and cancelled tickets drop out this way.
+- Tests: `.venv/bin/python -m unittest discover tests` (stdlib only, no network).
+
+## Delays
+
+- `delays.py` watches each trip's train from 3 h before departure until 10 min after the expected arrival. It polls every 5 min, and every 2 min in the last 30 min before departure. `systemd/pkp-delays.{service,timer}` fires it every 2 min, and it exits right away when nothing is due. Logs: `journalctl --user -u pkp-delays`. `--dry-run --all` polls every trip once and writes nothing.
+- Input is `data/trips.json`, written by `sync.py`: each segment with its train number, EVA station codes and its base event. Trips that ended in the last 12 h are kept, since a ticket can move to history mid-trip. `delays.py` never calls the private Intercity API or lists the calendar. A ticket bought between syncs is only watched after the next sync (run `sync.py` by hand).
+- Source: Intercity's public `pobierzTrasePrzejazdu` (`/server/public/endpoint/Pociagi`, no login), the web app's "your train on the map". It is behind `pkp/delays.py:fetch_status`, so another source only has to return the same `Status`. Ticket station codes map to EVA codes through `pobierzStacje` (`/public/endpoint/Aktualizacja`), cached for 7 days in `data/stations.json`. Raw responses are saved in `data/samples/` for 30 days. Fallback if this proves unreliable: PLK Open Data (`pdp-api.plk-sa.pl`, key via form, `X-API-Key`, trains identified by `scheduleId`/`orderId`/date).
+- Pushes go to ntfy.sh, to the random topic in `data/ntfy.json` (`delays.py --setup-ntfy`, `--test-push`). Before departure the delay tracked is the boarding station's, afterwards the destination's.
+  - Each trip has one live notification, updated in place: ntfy `sequence_id` = the event id (needs server 2.16+ and Android app 1.22.2+). It appears when the delay first reaches 5 min and updates with sound (priority 3) each time the delay moves by 5 min. Any other change, down to a single minute, updates it silently (priority 2). It ends as "przyjechał +N min" and is cleared (`PUT /<topic>/<seq>/clear`) 1 h after arrival. An on-time trip sends nothing.
+  - Boarding notification, its own `sequence_id` (`<event id>-board`): 30 min before the expected departure it shows the platform, track, car and seats (title "IC 1812 → …: peron I, tor 2"). It updates silently when the platform, track or departure time changes, and is cleared as soon as the expected departure passes (or the trip is cancelled or gone). Seats come from `seats` in `data/trips.json`.
+  - Emojis (ntfy tags): only 💀 on the live and boarding notifications when the delay is over 15 min, and ⚠️ on announcements (`komunikat`) and connections at risk. Everything else has none.
+  - Separate alerts, each a new notification: cancellation, platform change, connection under 5 min (high priority, 5), new message, 15 min of failed polls.
+- State is `data/delays.json`, keyed by event id. `events.annotate` renders it onto the event ("+12 min · " in the title, expected times and platform atop the description). Both `sync.py` and `delays.py` render through it, so neither overwrites the other's note. The note stays on past events.
 
 ## Google Calendar
 
@@ -25,13 +38,13 @@ Personal tool for one PKP Intercity account. It fetches the user's tickets from 
 - Running: the sync works end to end. It was tested with a temporary future event: create, update, delete, and restoring a deleted id.
 - Verified with 5 real upcoming tickets. Not yet seen: multi-segment trips and `biletTyp` 4 (other ticket kinds).
 - Ticket code attachments added 2026-11-28 (Drive scope granted the same day).
-- Later: push alerts for delays (ntfy), as a separate step.
+- Delay alerts added 2026-11-28. The live notification (in-place update, silent update, remote clear) was verified on the phone the same day. Not yet verified: whether `pobierzTrasePrzejazdu` fills the actual-time fields (`data*Rzeczywista`) while a train runs, and what its `komunikaty` look like. Check `data/samples/` after the next trip. PLK Open Data key applied for 2026-11-28, awaiting approval (3–5 working days); store it in `data/` via `request_secret` once approved.
 
 ## Intercity API
 
 This is the web app's internal API, which is undocumented. It was reverse-engineered from the SPA bundle: `https://ebilet.intercity.pl/static/js/main.*.js` and the runtime config `https://ebilet.intercity.pl/env.js`. When something breaks or you need a new call, download the current bundle and grep it for `metoda:"…"`. Each API call is a JSON POST whose `metoda` field names the operation.
 
-**Read-only rule:** call only the `pobierz*` methods. The same token can also cancel and refund tickets (`anulujBilet`, `zwrocBilet`, …).
+**Read-only rule:** call only the `pobierz*` methods (allowlisted in `pkp/intercity.py`). The same token can also cancel and refund tickets (`anulujBilet`, `zwrocBilet`, …).
 
 ### Auth
 
