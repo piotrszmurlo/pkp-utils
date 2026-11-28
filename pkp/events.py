@@ -11,6 +11,15 @@ def _iso(s):  # '2025-09-21 18:50:00' -> '2025-09-21T18:50:00'
 def _at(lst, i):
     return lst[i] if lst and i < len(lst) else None
 
+# Common route: short station codes and a compact summary ("WWA -> BBA W13 60/64").
+SHORT = {"Warszawa Centr": "WWA", "Białystok Ziel": "BBA"}
+
+def _short(name):
+    return next((v for k, v in SHORT.items() if name.startswith(k)), None)
+
+def _num(n):
+    return (0, int(n)) if n.isdigit() else (1, n)
+
 def active(ident):
     return not ident.get("zwrocony") and not ident.get("anulowany") and ident.get("oplacony", 1)
 
@@ -46,10 +55,16 @@ def build(ident, detail):
             lines.append(f"Bilet {b.get('biletSeria', '')} {b.get('biletNr', '')}".rstrip())
             lines.append(MY_TICKETS)
             key = f"{b.get('transakcjaNr')}-{b.get('biletNr')}-{i}"
+            a, z = _short(frm), _short(to)
+            if a and z and a != z:
+                cars = " ".join(f"W{c} " + "/".join(sorted(n, key=_num)) for c, n in by_car.items())
+                summary = f"{a} -> {z}" + (f" {cars}" if cars else "")
+            else:
+                summary = f"{train} {frm} → {to}" + (f" · {seat_short}" if seat_short else "")
             event = {
                 # Google event ids allow only [a-v0-9]; hex is a subset.
                 "id": "pkp" + hashlib.sha1(key.encode()).hexdigest()[:24],
-                "summary": f"{train} {frm} → {to}" + (f" · {seat_short}" if seat_short else ""),
+                "summary": summary,
                 "location": f"{frm}, stacja kolejowa",
                 "description": "\n".join(lines),
                 "start": {"dateTime": _iso(seg["wyjazdData"]), "timeZone": TZ},
