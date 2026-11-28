@@ -12,7 +12,7 @@ Personal tool for one PKP Intercity account. It fetches the user's tickets from 
 ## Google Calendar
 
 - Google Cloud project `pkp-utils` (not miso's), with a Desktop app OAuth client. The scope is `calendar.app.created`, so the script only sees calendars it created itself.
-- The OAuth app was in **Testing** mode, where Google revokes the refresh token after 7 days. To publish it (no Google review needed; leave the logo empty, since uploading one triggers review), the Branding page needs a home page, privacy policy and authorized domain. These are served by GitHub Pages from `docs/`: `https://piotrszmurlo.github.io/pkp-utils/` and `…/privacy.html`, domain `piotrszmurlo.github.io`. Tokens issued while in Testing keep the 7-day limit, so re-authorize once after publishing.
+- The OAuth app is **published** (In production, unverified) since 2026-11-28, so refresh tokens no longer expire after 7 days. Re-authorized the same day. While in Testing, Google revoked them after 7 days. To publish (no Google review needed; leave the logo empty, since uploading one triggers review), the Branding page needs a home page, privacy policy and authorized domain. These are served by GitHub Pages from `docs/`: `https://piotrszmurlo.github.io/pkp-utils/` and `…/privacy.html`, domain `piotrszmurlo.github.io`.
 - The repo is public. Commit as the GitHub no-reply address (set in local git config), never the personal email.
 - To re-authorize from the phone:
   1. Run `tools/google_auth.py url ID_FILE SECRET_FILE` for the consent URL. The client is already in `data/google.json`, so `gcal.auth_url` can rebuild it too.
