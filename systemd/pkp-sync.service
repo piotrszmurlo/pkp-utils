@@ -1,0 +1,10 @@
+[Unit]
+Description=Sync PKP Intercity tickets to Google Calendar
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/dev/pkp-utils
+ExecStart=%h/dev/pkp-utils/.venv/bin/python sync.py
+TimeoutStartSec=300
