@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One-time Google Calendar authorization (works from a phone).
+"""One-time Google Calendar + Drive authorization (works from a phone).
 
   google_auth.py url CLIENT_ID_FILE CLIENT_SECRET_FILE   save the OAuth client, print the consent URL
   google_auth.py code REDIRECT_URL_FILE                  exchange the code from the redirect URL

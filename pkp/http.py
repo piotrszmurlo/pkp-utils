@@ -5,8 +5,7 @@ class HttpError(Exception):
         super().__init__(f"HTTP {status}: {body[:300]}")
         self.status, self.body = status, body
 
-def request(method, url, *, headers=None, json_body=None, form=None, timeout=30):
-    data = None
+def request(method, url, *, headers=None, json_body=None, form=None, data=None, timeout=30):
     headers = dict(headers or {})
     if json_body is not None:
         data = json.dumps(json_body).encode()

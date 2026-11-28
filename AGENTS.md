@@ -1,6 +1,6 @@
 # pkp-utils
 
-Personal tool for one PKP Intercity account. It fetches the user's tickets from ebilet.intercity.pl and syncs them into a dedicated Google Calendar ("Pociągi"). Each train segment becomes one event with the carriage, seat, reservation number and refund deadline, plus a 1 h popup reminder. It runs on this laptop, so alerts and token refresh work only while the laptop is awake. The user works remotely from the T3 mobile app, so every step has to run headless on this machine. Ask for credentials with `request_secret` (`delivery: "file"`), never in chat.
+Personal tool for one PKP Intercity account. It fetches the user's tickets from ebilet.intercity.pl and syncs them into a dedicated Google Calendar ("Pociągi"). Each train segment becomes one event with the carriage, seat, reservation number and refund deadline, plus a 1 h popup reminder and the ticket's Aztec code attached as an image. It runs on this laptop, so alerts and token refresh work only while the laptop is awake. The user works remotely from the T3 mobile app, so every step has to run headless on this machine. Ask for credentials with `request_secret` (`delivery: "file"`), never in chat.
 
 ## Layout and running
 
@@ -11,7 +11,8 @@ Personal tool for one PKP Intercity account. It fetches the user's tickets from 
 
 ## Google Calendar
 
-- Google Cloud project `pkp-utils` (not miso's), with a Desktop app OAuth client. The scope is `calendar.app.created`, so the script only sees calendars it created itself.
+- Google Cloud project `pkp-utils` (not miso's), with a Desktop app OAuth client. The scopes are `calendar.app.created` and `drive.file`, so the script only sees calendars and Drive files it created itself. The Calendar and Drive APIs are both enabled in the project.
+- Ticket codes: `pobierzBilet` returns `kod2D`, a base64 79×79 PNG of the Aztec code. `pkp/png.py` upscales it (stdlib only), the sync uploads it once per event into the Drive folder `/automation/pkp-utils` (tagged `appProperties.pkpKind=code`, `pkpKey`) and attaches it to the event (`supportsAttachments=true`). The folder id is saved as `drive_folder_id` in `data/google.json`, so the user may move it. `drive.file` can't see folders the user made, so the app creates its own `automation` folder. Codes of finished trips and of tickets no longer wanted are deleted from Drive and detached from their events. Without the Drive scope in the token the sync skips attachments.
 - The OAuth app is **published** (In production, unverified) since 2026-11-28, so refresh tokens no longer expire after 7 days. Re-authorized the same day. While in Testing, Google revoked them after 7 days. To publish (no Google review needed; leave the logo empty, since uploading one triggers review), the Branding page needs a home page, privacy policy and authorized domain. These are served by GitHub Pages from `docs/`: `https://piotrszmurlo.github.io/pkp-utils/` and `…/privacy.html`, domain `piotrszmurlo.github.io`.
 - The repo is public. Commit as the GitHub no-reply address (set in local git config), never the personal email.
 - To re-authorize from the phone:
@@ -23,6 +24,7 @@ Personal tool for one PKP Intercity account. It fetches the user's tickets from 
 
 - Running: the sync works end to end. It was tested with a temporary future event: create, update, delete, and restoring a deleted id.
 - Verified with 5 real upcoming tickets. Not yet seen: multi-segment trips and `biletTyp` 4 (other ticket kinds).
+- Ticket code attachments added 2026-11-28 (Drive scope granted the same day).
 - Later: push alerts for delays (ntfy), as a separate step.
 
 ## Intercity API
@@ -47,7 +49,7 @@ This is the web app's internal API, which is undocumented. It was reverse-engine
 | `metoda` | Params | Returns |
 |---|---|---|
 | `pobierzIdentyfikatoryBiletow` | `biletTyp` (1 single, 2/4 other kinds), `historia` 0 upcoming / 1 past, `listaTyp` 0 active / 2 refunded (2 is NOT the main list), `wynikowNaStronie`, `numerStrony`, `sortowanie: 0` | `identyfikatory[]`: `transakcjaNr`, `biletSeria`, `biletNr`, `waznoscBiletuOd`, `stacjaOd[]`, `stacjaDo[]`, `nrPociagu[]`, `klasa`, `zwrocony`, `anulowany`, `oplacony`; plus `paginacja` |
-| `pobierzBilet` | `transakcjaNr`, `biletSeria`, `biletNr`, `biletKod` | ticket details (carriage, seat). Not yet inspected. |
+| `pobierzBilet` | `transakcjaNr`, `biletSeria`, `biletNr`, `biletKod` | ticket details: `bilety[].odcinki[]` (train, times, `miejsca[]` carriage/seat, reservation no.), refund/exchange deadlines, `kod2D` (base64 PNG Aztec code), `kodKontrolny` |
 | `pobierzBiletPDF` | `biletSeria`, `biletNr`, `biletJezyk: "PL"` | PDF |
 
 Skip tickets with `zwrocony == 1` (refunded) or `anulowany == 1` (cancelled).

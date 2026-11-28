@@ -24,6 +24,7 @@ def active(ident):
     return not ident.get("zwrocony") and not ident.get("anulowany") and ident.get("oplacony", 1)
 
 def build(ident, detail):
+    """Return [(event, code)] where code is the ticket's base64 2D-code PNG (kod2D) or None."""
     events = []
     for b in detail.get("bilety") or []:
         for i, seg in enumerate(b.get("odcinki") or []):
@@ -63,7 +64,7 @@ def build(ident, detail):
                 summary = f"{train} {frm} → {to}" + (f" · {seat_short}" if seat_short else "")
             event = {
                 # Google event ids allow only [a-v0-9]; hex is a subset.
-                "id": "pkp" + hashlib.sha1(key.encode()).hexdigest()[:24],
+                "id": event_id(key),
                 "summary": summary,
                 "location": f"{frm}, stacja kolejowa",
                 "description": "\n".join(lines),
@@ -72,7 +73,15 @@ def build(ident, detail):
                 "reminders": {"useDefault": False, "overrides": [{"method": "popup", "minutes": REMINDER_MIN}]},
                 "extendedProperties": {"private": {"pkpKey": key}},
             }
-            event["extendedProperties"]["private"]["pkpHash"] = hashlib.sha1(
-                json.dumps(event, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
-            events.append(event)
+            events.append((seal(event), b.get("kod2D") or None))
     return events
+
+def event_id(key):
+    return "pkp" + hashlib.sha1(key.encode()).hexdigest()[:24]
+
+def seal(event):
+    """Store a hash of the event's content, so a sync skips events that haven't changed."""
+    p = event["extendedProperties"]["private"]
+    p.pop("pkpHash", None)
+    p["pkpHash"] = hashlib.sha1(json.dumps(event, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
+    return event
