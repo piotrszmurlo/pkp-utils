@@ -1,9 +1,9 @@
 [Unit]
-Description=Sync PKP Intercity tickets to Google Calendar every 30 min
+Description=Sync PKP Intercity tickets to Google Calendar every 3 h
 
 [Timer]
-OnBootSec=2min
-OnUnitActiveSec=30min
+OnCalendar=00/3:00
+RandomizedDelaySec=5min
 Persistent=true
 
 [Install]

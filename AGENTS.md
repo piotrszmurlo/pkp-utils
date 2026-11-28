@@ -6,7 +6,7 @@ Personal tool for one PKP Intercity account. It fetches the user's tickets from 
 
 - `sync.py` is the entry point. Use `--dry-run` to print events without touching Google, and add `--history` to build them from past tickets for testing. It exits with 3 when the Intercity login is needed and 4 when the Google one is.
 - `pkp/intercity.py` is the read-only API client. `pkp/events.py` turns a ticket into events. `pkp/gcal.py` is the Google Calendar client.
-- `systemd/pkp-sync.{service,timer}` runs it every 30 minutes. Both are symlinked into `~/.config/systemd/user/` and the timer is enabled. Logs: `journalctl --user -u pkp-sync`.
+- `systemd/pkp-sync.{service,timer}` runs it every 3 hours (00:00, 03:00, …; missed runs catch up after wake). Both are symlinked into `~/.config/systemd/user/` and the timer is enabled. Logs: `journalctl --user -u pkp-sync`.
 - Event ids are `pkp` + sha1(transakcjaNr-biletNr-segment). A sync upserts every wanted event and deletes the calendar's future events that are no longer wanted. Refunded and cancelled tickets drop out this way.
 
 ## Google Calendar
