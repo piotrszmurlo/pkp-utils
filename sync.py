@@ -32,9 +32,13 @@ def main():
             print(f"{e['start']['dateTime']}  {e['summary']}\n    " + e["description"].replace("\n", "\n    ") + "\n")
         print(f"{len(want)} event(s)")
         return 0
-    from pkp.gcal import Calendar
-    cal = Calendar()
-    cid = cal.calendar_id()
+    from pkp.gcal import Calendar, GoogleLoginRequired
+    try:
+        cal = Calendar()
+        cid = cal.calendar_id()
+    except GoogleLoginRequired as e:
+        print(f"GOOGLE LOGIN REQUIRED: {e}", file=sys.stderr)
+        return 4
     existing = {e["id"]: e for e in cal.future_events(cid)}
     created = updated = deleted = 0
     for eid, e in want.items():

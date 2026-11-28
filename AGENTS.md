@@ -1,15 +1,28 @@
 # pkp-utils
 
-Personal tool for one PKP Intercity account. It fetches the user's tickets from ebilet.intercity.pl and sends trip reminders and delay alerts. It runs on this laptop, so alerts and token refresh work only while the laptop is awake. The user works remotely from the T3 mobile app, so every step has to run headless on this machine. Ask for credentials with `request_secret` (`delivery: "file"`), never in chat.
+Personal tool for one PKP Intercity account. It fetches the user's tickets from ebilet.intercity.pl and syncs them into a dedicated Google Calendar ("Pociągi"). Each train segment becomes one event with the carriage, seat, reservation number and refund deadline, plus a 1 h popup reminder. It runs on this laptop, so alerts and token refresh work only while the laptop is awake. The user works remotely from the T3 mobile app, so every step has to run headless on this machine. Ask for credentials with `request_secret` (`delivery: "file"`), never in chat.
+
+## Layout and running
+
+- `sync.py` is the entry point. Use `--dry-run` to print events without touching Google, and add `--history` to build them from past tickets for testing. It exits with 3 when the Intercity login is needed and 4 when the Google one is.
+- `pkp/intercity.py` is the read-only API client. `pkp/events.py` turns a ticket into events. `pkp/gcal.py` is the Google Calendar client.
+- `systemd/pkp-sync.{service,timer}` runs it every 30 minutes. Both are symlinked into `~/.config/systemd/user/` and the timer is enabled. Logs: `journalctl --user -u pkp-sync`.
+- Event ids are `pkp` + sha1(transakcjaNr-biletNr-segment). A sync upserts every wanted event and deletes the calendar's future events that are no longer wanted. Refunded and cancelled tickets drop out this way.
+
+## Google Calendar
+
+- Google Cloud project `pkp-utils` (not miso's), with a Desktop app OAuth client. The scope is `calendar.app.created`, so the script only sees calendars it created itself.
+- The OAuth app is in **Testing** mode with the user as test user, so Google revokes the refresh token after 7 days. Publishing would end this, but it needs a home page, a privacy policy and an authorized domain.
+- To re-authorize from the phone:
+  1. Run `tools/google_auth.py url ID_FILE SECRET_FILE` for the consent URL. The client is already in `data/google.json`, so `gcal.auth_url` can rebuild it too.
+  2. Get the redirect URL via `request_secret`. It is `http://localhost:8765/?code=…`, and the page fails to load on the phone, which is expected.
+  3. Run `tools/google_auth.py code URL_FILE`.
 
 ## Status (2026-11-28)
 
-- Done: login, token refresh over plain HTTP, ticket list.
-- Next: a systemd user service that polls tickets, refreshes tokens, sends reminders and checks delays.
-- Open decisions for the user:
-  - alert channel (ntfy suggested, or Telegram)
-  - reminder timing (suggested: 20:00 the day before; 1 h before; seat info 30 min before; delay changes of ≥5 min, from 2 h before departure until arrival)
-  - whether to store the password so the app can log in again by itself (copies of the email and password from the first login still sit in `~/.t3/userdata/secrets/files/`)
+- Running: the sync works end to end. It was tested with a temporary future event: create, update, delete, and restoring a deleted id.
+- Not yet seen: a real upcoming ticket (the account has none yet), multi-segment trips, and `biletTyp` 2/4 (other ticket kinds).
+- Later: push alerts for delays (ntfy), as a separate step.
 
 ## Intercity API
 

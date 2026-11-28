@@ -24,6 +24,9 @@ def exchange_code(client, code):
     tok["expires_at"] = time.time() + tok["expires_in"]
     return tok
 
+class GoogleLoginRequired(Exception):
+    pass
+
 class Calendar:
     def __init__(self):
         self.cfg = store.load("google.json")  # {client_id, client_secret, token:{...}, calendar_id?}
@@ -31,8 +34,14 @@ class Calendar:
     def _token(self):
         t = self.cfg["token"]
         if t.get("expires_at", 0) - time.time() < 120:
-            new = request("POST", TOKEN_URL, form={"grant_type": "refresh_token", "refresh_token": t["refresh_token"],
-                          "client_id": self.cfg["client_id"], "client_secret": self.cfg["client_secret"]})
+            try:
+                new = request("POST", TOKEN_URL, form={"grant_type": "refresh_token", "refresh_token": t["refresh_token"],
+                              "client_id": self.cfg["client_id"], "client_secret": self.cfg["client_secret"]})
+            except HttpError as e:
+                # In "Testing" publishing status Google revokes refresh tokens after 7 days.
+                if e.status in (400, 401) and "invalid_grant" in e.body:
+                    raise GoogleLoginRequired("Google refresh token expired or revoked; re-run tools/google_auth.py") from None
+                raise
             t.update(access_token=new["access_token"], expires_at=time.time() + new["expires_in"])
             store.save("google.json", self.cfg)
         return t["access_token"]
