@@ -72,16 +72,19 @@ def main():
     failed = False
     for n, trip in enumerate(due):
         if n:
-            time.sleep(3)  # Akamai hangs bursts of requests
+            time.sleep(1)
         old = state.get(trip["id"], {})
+        src = old.get("src")
         try:
-            result, raw = d.fetch_status(trip)
+            result, raw, src = d.fetch_status(trip, src, now)
             if not a.dry_run:
                 save_sample(trip, raw, now)
         except d.SourceError as e:
             result = e
         nxt = d.next_segment(trip, trips)
         st, pushes = d.update(trip, old, result, now, nxt, state.get(nxt["id"]) if nxt else None)
+        if src:
+            st["src"] = src  # the PLK plan and disruption texts, reused by the next polls
         print(f"{trip['dep']} {trip['train']} {trip['from']} → {trip['to']}: "
               + (f"error: {result}" if isinstance(result, d.SourceError)
                  else f"dep +{st['dep_delay']} arr +{st['arr_delay']} peron {st.get('platform')}/{st.get('track')} "

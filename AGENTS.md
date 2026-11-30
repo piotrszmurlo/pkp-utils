@@ -13,8 +13,13 @@ Personal tool for one PKP Intercity account. It fetches the user's tickets from 
 ## Delays
 
 - `delays.py` watches each trip's train from 3 h before departure until 10 min after the expected arrival. It polls every 5 min, and every 2 min in the last 30 min before departure. `systemd/pkp-delays.{service,timer}` fires it every 2 min, and it exits right away when nothing is due. Logs: `journalctl --user -u pkp-delays`. `--dry-run --all` polls every trip once and writes nothing.
-- Input is `data/trips.json`, written by `sync.py`: each segment with its train number, EVA station codes and its base event. Trips that ended in the last 12 h are kept, since a ticket can move to history mid-trip. `delays.py` never calls the private Intercity API or lists the calendar. A ticket bought between syncs is only watched after the next sync (run `sync.py` by hand).
-- Source: Intercity's public `pobierzTrasePrzejazdu` (`/server/public/endpoint/Pociagi`, no login), the web app's "your train on the map". It is behind `pkp/delays.py:fetch_status`, so another source only has to return the same `Status`. Ticket station codes map to EVA codes through `pobierzStacje` (`/public/endpoint/Aktualizacja`), cached for 7 days in `data/stations.json`. Raw responses are saved in `data/samples/` for 30 days. Fallback if this proves unreliable: PLK Open Data (`pdp-api.plk-sa.pl`, key via form, `X-API-Key`, trains identified by `scheduleId`/`orderId`/date).
+- Input is `data/trips.json`, written by `sync.py`: each segment with its train number, PLK station ids (`from_pos`/`to_pos`) and its base event. Trips that ended in the last 12 h are kept, since a ticket can move to history mid-trip. `delays.py` never calls the private Intercity API or lists the calendar. A ticket bought between syncs is only watched after the next sync (run `sync.py` by hand).
+- Source: PLK Open Data (`https://pdp-api.plk-sa.pl/api/v1`, header `X-API-Key`, key in `data/plk.json`; spec at `/swagger/v1/swagger.json`). Client `pkp/plk.py`, behind `pkp/delays.py:fetch_status`, so another source only has to return the same `Status`.
+  - Station ids: Intercity's `pobierzStacje` gives each ticket station code its `kodPOS`, which is the PLK station id. Cached for 7 days in `data/stations.json`.
+  - `/schedules` (from → to, the trip's date and the day before) finds the train's `scheduleId`/`orderId`/operating date, planned times to the second and the planned platform/track. The number's parity can differ from the ticket's (ticket 71106, PLK 71107), so numbers match up to the last bit plus the departure minute. Re-read every 10 min until departure; that is how platform changes show up.
+  - `/operations/train/{sid}/{oid}/{date}` every poll: `actualDeparture`/`actualArrival` are a forecast until `isConfirmed`; `trainStatus` X cancelled, Q partly. It 404s until PLK publishes the run on the operating day; before departure that counts as on time.
+  - `/disruptions` for both stations every 10 min: messages naming our run; a bare `utr_NN` is mapped through `disruptionTypes`.
+  - The cached plan and messages live in the trip's state under `src`. About 2 requests per poll; the Basic tier allows 100/h and 1000/day (HTTP 429 beyond, which counts as a failed poll). Raw responses are saved in `data/samples/` for 30 days.
 - Pushes go to ntfy.sh, to the random topic in `data/ntfy.json` (`delays.py --setup-ntfy`, `--test-push`). Before departure the delay tracked is the boarding station's, afterwards the destination's.
   - Each trip has one live notification, updated in place: ntfy `sequence_id` = the event id (needs server 2.16+ and Android app 1.22.2+). It appears when the delay first reaches 5 min and updates with sound (priority 3) each time the delay moves by 5 min. Any other change, down to a single minute, updates it silently (priority 2). It ends as "przyjechał +N min" and is cleared (`PUT /<topic>/<seq>/clear`) 1 h after arrival. An on-time trip sends nothing.
   - Boarding notification, its own `sequence_id` (`<event id>-board`): 30 min before the expected departure it shows the platform, track, car and seats (title "IC 1812 → …: peron I, tor 2"). It updates silently when the platform, track or departure time changes, and is cleared as soon as the expected departure passes (or the trip is cancelled or gone). Seats come from `seats` in `data/trips.json`.
@@ -38,7 +43,7 @@ Personal tool for one PKP Intercity account. It fetches the user's tickets from 
 - Running: the sync works end to end. It was tested with a temporary future event: create, update, delete, and restoring a deleted id.
 - Verified with 5 real upcoming tickets. Not yet seen: multi-segment trips and `biletTyp` 4 (other ticket kinds).
 - Ticket code attachments added 2026-11-28 (Drive scope granted the same day).
-- Delay alerts added 2026-11-28. The live notification (in-place update, silent update, remote clear) was verified on the phone the same day. Not yet verified: whether `pobierzTrasePrzejazdu` fills the actual-time fields (`data*Rzeczywista`) while a train runs, and what its `komunikaty` look like. Check `data/samples/` after the next trip. PLK Open Data key applied for 2026-11-28, awaiting approval (3–5 working days); store it in `data/` via `request_secret` once approved.
+- Delay alerts added 2026-11-28. The live notification (in-place update, silent update, remote clear) was verified on the phone the same day. Switched the source to PLK Open Data on 2026-11-30 (key granted, Basic tier); checked against a completed run that day. Not yet seen live on our own trip: forecast delays before departure and a disruption message. Check `data/samples/` after the next trip.
 
 ## Intercity API
 
@@ -74,7 +79,6 @@ Both hosts sit behind Akamai Bot Manager. When it blocks a request, the connecti
 - In plain HTTP calls, send browser-like headers (`User-Agent` Chrome, `Accept-Language: pl-PL`, `Origin`/`Referer: https://ebilet.intercity.pl/`). With those, Python `urllib` works.
 - For Playwright, set a real Chrome `user_agent` (the default `HeadlessChrome` UA hangs) and pass `--disable-blink-features=AutomationControlled`.
 - Dismiss the Cookiebot banner first (`#CybotCookiebotDialogBodyButtonDecline`), because it covers the "Zaloguj się" button.
-- Poll at a low rate. Delay data comes from PLK's Portal Pasażera, and PLK has blocked heavy scrapers there before.
 
 ## Data
 

@@ -1,9 +1,10 @@
 """Live train delays: when to poll a trip, how to read the source, and which changes are worth a push.
 
-The source is Intercity's public route call (intercity.train_route), behind fetch_status(), so a different
-source (e.g. PLK Open Data) only has to return the same Status. Everything else here is pure: it takes the
+The source is PLK Open Data (pkp.plk), behind fetch_status(), so a different source only has to return
+the same Status. Everything else here is pure: it takes the
 trip, its stored state and `now`, and returns the new state plus the pushes to send.
 """
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
@@ -21,6 +22,7 @@ SKULL_OVER = 15                         # 💀 on the boarding and live notifica
 PRIO_LOW, PRIO_DEFAULT, PRIO_HIGH = 2, 3, 5  # ntfy: 2 = no sound or vibration
 CLEAR_AFTER = timedelta(hours=1)        # dismiss the trip's live notification this long after arrival
 BOARD_BEFORE = timedelta(minutes=30)    # boarding notification (platform, track, car, seat) this long before departure
+REFRESH = timedelta(minutes=10)         # re-read the planned platform and the disruptions at most this often
 
 class SourceError(Exception):
     pass
@@ -31,7 +33,7 @@ class Status:
     arr_delay: int = 0                  # minutes, at the destination
     platform: str | None = None         # at the boarding station
     track: str | None = None
-    live: bool = False                  # the source gave any actual time on our stretch
+    live: bool = False                  # the source confirmed an actual time somewhere on the run
     cancelled: bool = False
     messages: list[str] = field(default_factory=list)
 
@@ -51,57 +53,95 @@ def now_local():
     from zoneinfo import ZoneInfo
     return datetime.now(ZoneInfo("Europe/Warsaw")).replace(tzinfo=None, microsecond=0)
 
-# --- source: Intercity pobierzTrasePrzejazdu ---
+# --- source: PLK Open Data ---
 
-_MONTHS = {m: i for i, m in enumerate("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(), 1)}
-
-def parse_java_date(s):
-    """'Sat Nov 28 08:59:00 CET 2026' (local Polish time) -> datetime; '' -> None."""
-    if not s:
-        return None
-    _, mon, day, hms, _tz, year = s.split()
+def _at(operating_date, day_offset, hms):
+    """A timetable time: the train's operating date + the stop's day offset + 'HH:MM:SS'."""
     h, m, sec = map(int, hms.split(":"))
-    return datetime(int(year), _MONTHS[mon], int(day), h, m, sec)
+    return datetime.fromisoformat(operating_date[:10]) + timedelta(days=day_offset or 0, hours=h, minutes=m, seconds=sec)
+
+def plan_from_routes(routes, trip):
+    """Find the ticket's train among the planned routes: its PLK ids and planned times (to the second) and
+    platform. The number's parity flips where the train changes direction (4123 leaves Warszawa as 4122) and the
+    ticket may carry either, so numbers match up to the last bit; the departure time to the minute settles it."""
+    dep, no = dt(trip["dep"]), int(trip["train_no"]) // 2
+    for r in routes:
+        stops = {s["stationId"]: s for s in r.get("stations") or []}
+        a, b = stops.get(int(trip["from_pos"])), stops.get(int(trip["to_pos"]))
+        if not a or not b or not a.get("departureTime") or not b.get("arrivalTime"):
+            continue
+        numbers = {r.get("nationalNumber"), a.get("departureTrainNumber"), b.get("arrivalTrainNumber")}
+        if no not in {int(n) // 2 for n in numbers if n and n.isdigit()}:
+            continue
+        for od in r.get("operatingDates") or []:
+            planned = _at(od, a.get("departureDay"), a["departureTime"])
+            if abs(planned - dep) < timedelta(minutes=2):  # tickets show whole minutes, PLK has seconds
+                return {"sid": r["scheduleId"], "oid": r["orderId"], "od": od[:10], "dep": planned.isoformat(),
+                        "arr": _at(od, b.get("arrivalDay"), b["arrivalTime"]).isoformat(),
+                        "platform": a.get("departurePlatform") or None, "track": a.get("departureTrack") or None}
+    raise SourceError(f"{trip['train']} {dep:%Y-%m-%d %H:%M} {trip['from']} → {trip['to']} is not in the PLK timetable")
+
+def disruption_messages(res, plan):
+    """Texts of the disruptions that name this train's run. A bare type code ('utr_40') becomes its name."""
+    types = res.get("disruptionTypes") or {}
+    out = []
+    for x in res.get("disruptions") or []:
+        if any(r.get("scheduleId") == plan["sid"] and r.get("orderId") == plan["oid"]
+               and str(r.get("operatingDate"))[:10] == plan["od"] for r in x.get("affectedRoutes") or []):
+            m = (x.get("message") or "").strip()
+            out.append(types.get(m, m) if re.fullmatch(r"utr_\d+", m) else m)
+    return [m for m in dict.fromkeys(out) if m]
 
 def _minutes(planned, actual):
-    return round((actual - planned).total_seconds() / 60) if planned and actual else 0
+    return int((dt(actual) - planned).total_seconds() / 60) if actual else 0
 
-def _messages(stop):
-    out = []
-    for k in stop.get("komunikaty") or []:
-        text = k.get("opis") or k.get("tresc") or k.get("komunikat") if isinstance(k, dict) else k
-        text = str(text if text else k).strip()
-        out.append(text.splitlines()[0] if text else text)  # Polish first, then EN/UA translations
-    return out
-
-def status_from_route(route, trip):
-    stops = route.get("trasaPrzejazdu") or []
-    if not stops:
-        raise SourceError("empty route")
-    by_eva = {int(s.get("stacja") or 0): s for s in stops}
-    a, b = by_eva.get(int(trip["from_eva"])), by_eva.get(int(trip["to_eva"]))
+def status_from_run(trip, plan, run, messages, now):
+    """run: PLK's train run (None: not published yet). Actual times are a forecast until confirmed."""
+    s = Status(platform=plan.get("platform"), track=plan.get("track"), messages=list(messages))
+    if run is None:
+        if now < dt(plan["dep"]):
+            return s  # PLK publishes the run on the operating day; until then it runs to plan
+        raise SourceError("PLK has no run for this train")
+    status = run.get("trainStatus")
+    stops = {x.get("stationId"): x for x in run.get("stations") or []}
+    a, b = stops.get(int(trip["from_pos"])), stops.get(int(trip["to_pos"]))
     if not a or not b:
-        raise SourceError(f"{trip['from'] if not a else trip['to']} is not on the returned route")
-    dep_plan, dep_act = parse_java_date(a.get("dataWyjazdu")), parse_java_date(a.get("dataWyjazduRzeczywista"))
-    arr_plan, arr_act = parse_java_date(b.get("dataPrzyjazdu")), parse_java_date(b.get("dataPrzyjazduRzeczywista"))
-    msgs = list(dict.fromkeys(_messages(a) + _messages(b)))
-    return Status(dep_delay=_minutes(dep_plan, dep_act), arr_delay=_minutes(arr_plan, arr_act),
-                  platform=a.get("peron") or None, track=a.get("tor") or None,
-                  live=any(s.get("dataWyjazduRzeczywista") or s.get("dataPrzyjazduRzeczywista") for s in stops),
-                  cancelled=any("odwoł" in m.lower() for m in msgs), messages=msgs)
+        if status in ("X", "Q"):
+            s.cancelled = True
+            return s
+        raise SourceError(f"{trip['from'] if not a else trip['to']} is not on the train's run")
+    s.dep_delay = _minutes(dt(plan["dep"]), a.get("actualDeparture"))
+    s.arr_delay = _minutes(dt(plan["arr"]), b.get("actualArrival"))
+    s.live = any(x.get("isConfirmed") for x in stops.values())
+    s.cancelled = status == "X" or bool(a.get("isCancelled") or b.get("isCancelled"))
+    if status == "Q" and not s.cancelled:
+        s.messages.append("Pociąg częściowo odwołany")
+    return s
 
-def fetch_status(trip, timeout=15):
-    """Returns (Status, raw response). Raises SourceError for anything that isn't a usable answer."""
-    from . import intercity
-    if not trip.get("from_eva") or not trip.get("to_eva"):
-        raise SourceError("no EVA station code for this trip (station list missing?)")
+def fetch_status(trip, src, now, timeout=20):
+    """One poll. src: what earlier polls cached (the plan, disruption texts), kept in the trip's state.
+    Requests: the run every time; the plan once, then every REFRESH until departure (platform changes);
+    disruptions every REFRESH. Returns (Status, raw responses, new src). Raises SourceError."""
+    from . import plk
+    if not trip.get("from_pos") or not trip.get("to_pos"):
+        raise SourceError("no PLK station id for this trip (station list missing?)")
+    src, raw = dict(src or {}), {}
+    stale = lambda k: not src.get(k) or now - dt(src[k]) >= REFRESH
+    day = dt(trip["dep"]).date()
     try:
-        route = intercity.train_route(trip["dep"], trip["train_no"], trip["from_eva"], trip["to_eva"], timeout=timeout)
+        if not src.get("plan") or (stale("plan_at") and now < dt(src["plan"]["dep"])):
+            raw["routes"] = plk.routes(day, trip["from_pos"], trip["to_pos"], timeout)
+            src.update(plan=plan_from_routes(raw["routes"], trip), plan_at=now.isoformat())
+        if stale("messages_at"):
+            raw["disruptions"] = plk.disruptions(day, (trip["from_pos"], trip["to_pos"]), timeout)
+            src.update(messages=disruption_messages(raw["disruptions"], src["plan"]), messages_at=now.isoformat())
+        p = src["plan"]
+        raw["run"] = run = plk.train_run(p["sid"], p["oid"], p["od"], timeout)
     except SourceError:
         raise
-    except Exception as e:  # timeouts (Akamai hangs), HTTP errors, API errors
+    except Exception as e:  # timeouts, HTTP errors (429 when over the rate limit), missing key
         raise SourceError(f"{type(e).__name__}: {e}") from None
-    return status_from_route(route, trip), route
+    return status_from_run(trip, p, run, src.get("messages") or [], now), raw, src
 
 # --- scheduling ---
 
@@ -205,9 +245,7 @@ def update(trip, st, result, now, next_trip=None, next_st=None):
     first_seen = not st.get("seen")
     old_platform = (st.get("platform"), st.get("track"))
     old_messages = set(st.get("messages") or [])
-    if first_seen:  # standing timetable notes ("Postój dla wysiadających…") are there from the start
-        st["baseline_messages"] = s.messages
-    msgs = [m for m in s.messages if m not in st.get("baseline_messages", [])]
+    msgs = s.messages
     st.update(seen=True, live=st.get("live") or s.live, dep_delay=s.dep_delay, arr_delay=s.arr_delay,
               platform=s.platform, track=s.track, messages=msgs, cancelled=s.cancelled)
     boarded = now >= expected_departure(trip, st)

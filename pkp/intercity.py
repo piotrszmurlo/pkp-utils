@@ -17,7 +17,7 @@ HEADERS = {
     "Referer": "https://ebilet.intercity.pl/",
 }
 READ_ONLY = {"pobierzIdentyfikatoryBiletow", "pobierzBilet", "pobierzBiletPDF"}
-PUBLIC_READ_ONLY = {"pobierzStacje": "Aktualizacja", "pobierzTrasePrzejazdu": "Pociagi"}  # metoda -> endpoint; no login
+PUBLIC_READ_ONLY = {"pobierzStacje": "Aktualizacja"}  # metoda -> endpoint; no login
 
 class LoginRequired(Exception):
     pass
@@ -82,12 +82,5 @@ def public_call(metoda, timeout=30, **params):
     return res
 
 def stations():
-    """All stations: kod (the code tickets use), nazwa, kodEVA, kodPOS, coordinates."""
+    """All stations: kod (the code tickets use), nazwa, kodEVA, kodPOS (= PLK station id), coordinates."""
     return public_call("pobierzStacje", ostatniaAktualizacjaData="2000-01-01 00:00:00.000")["stacje"]
-
-def train_route(departure, train_no, from_eva, to_eva, timeout=15):
-    """The train's stops between two stations, with platforms and actual times once it runs
-    (the web app's "your train on the map"). departure: '2026-11-28T08:53:00'."""
-    res = public_call("pobierzTrasePrzejazdu", timeout=timeout, jezyk="PL", dataWyjazdu=departure,
-                      numerPociagu=int(train_no), stacjaWyjazdu=int(from_eva), stacjaPrzyjazdu=int(to_eva))
-    return res.get("trasePrzejezdu") or {}

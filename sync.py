@@ -21,30 +21,32 @@ def wanted_events(history):
             out[e["id"]] = (e, code, trip)
     return out
 
-def eva_codes():
-    """Ticket station code -> EVA code (what the route call takes), cached in data/stations.json."""
+def plk_ids():
+    """Ticket station code -> PLK station id (Intercity's kodPOS, what PLK Open Data takes), cached in
+    data/stations.json."""
     cached = store.load_or("stations.json", None)
-    if not cached or time.time() - cached["saved_at"] > STATIONS_MAX_AGE:
+    if not cached or "pos" not in cached or time.time() - cached["saved_at"] > STATIONS_MAX_AGE:
         try:
-            cached = {"saved_at": time.time(), "eva": {str(s["kod"]): s["kodEVA"] for s in intercity.stations()}}
+            cached = {"saved_at": time.time(),
+                      "pos": {str(s["kod"]): s["kodPOS"] for s in intercity.stations() if s.get("kodPOS")}}
             store.save("stations.json", cached)
         except Exception as e:  # delays.py reports trips it can't watch; the sync itself doesn't need this
             print(f"warning: station list: {e}", file=sys.stderr)
-            if not cached:
+            if not cached or "pos" not in cached:
                 return {}
-    return cached["eva"]
+    return cached["pos"]
 
 def write_trips(want):
     """data/trips.json: what delays.py watches. Each trip carries its base event (before the delay note), so
     delays.py can render the same event the sync would. Trips that ended in the last 12 h are kept, since
     Intercity may move a ticket to history while its train is still running."""
-    eva = eva_codes()
+    pos = plk_ids()
     now = datetime.now(ZoneInfo(ev.TZ)).replace(tzinfo=None)
     keep_after = (now - timedelta(hours=12)).isoformat()
     trips = {t["id"]: t for t in store.load_or("trips.json", {"trips": []})["trips"]
              if t["arr"] >= keep_after and t["id"] not in want}
     for e, _, trip in want.values():
-        trips[e["id"]] = {**trip, "from_eva": eva.get(str(trip["from_code"])), "to_eva": eva.get(str(trip["to_code"])),
+        trips[e["id"]] = {**trip, "from_pos": pos.get(str(trip["from_code"])), "to_pos": pos.get(str(trip["to_code"])),
                           "event": e}
     store.save("trips.json", {"trips": sorted(trips.values(), key=lambda t: t["dep"])})
 
