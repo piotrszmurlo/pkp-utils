@@ -17,12 +17,17 @@ SLACK = timedelta(seconds=40)           # the timer fires every 2 min; don't ski
 NOTIFY_MIN = 5                          # first push at +5 min, then whenever it moves by 5 min
 CONNECTION_MIN = 5                      # warn when the change to the next train gets shorter than this
 FAIL_ALERT_AFTER = timedelta(minutes=15)
-SKULL_OVER = 15                         # 💀 on the boarding and live notifications when the delay is over this
-
+DOTS = ((30, "red_circle"), (15, "orange_circle"), (NOTIFY_MIN, "yellow_circle"))  # delay colour, from this many min
 PRIO_LOW, PRIO_DEFAULT, PRIO_HIGH = 2, 3, 5  # ntfy: 2 = no sound or vibration
 CLEAR_AFTER = timedelta(hours=1)        # dismiss the trip's live notification this long after arrival
 BOARD_BEFORE = timedelta(minutes=30)    # boarding notification (platform, track, car, seat) this long before departure
 REFRESH = timedelta(minutes=10)         # re-read the planned platform and the disruptions at most this often
+
+
+def delay_tags(d):
+    """The coloured dot ntfy puts before the title of the boarding and live notifications."""
+    return next(((tag,) for least, tag in DOTS if d >= least), ())
+
 
 class SourceError(Exception):
     pass
@@ -215,7 +220,7 @@ def _boarding(trip, st, now):
     first = not st.get("board_text")
     st["board_text"] = text
     return [Push(title, body, PRIO_DEFAULT if first else PRIO_LOW,
-                 ("skull",) if d > SKULL_OVER else (), board_sequence(trip))]
+                 delay_tags(d), board_sequence(trip))]
 
 def board_to_clear(trip, st, now):
     """The boarding notification is on the phone and the train has left (or is gone: cancelled, refunded)."""
@@ -261,12 +266,13 @@ def update(trip, st, result, now, next_trip=None, next_st=None):
         # One live notification per trip (ntfy sequence_id = event id), updated in place. Crossing a threshold
         # updates it with sound; any other change to its text updates it silently.
         last = st.get("notified_delay")
+        # The delay leads the title, so it stays visible when the phone cuts the title off.
         if done:
-            title = f"{head}: przyjechał" + (f" +{s.arr_delay} min" if s.arr_delay > 0 else " planowo")
+            title = f"+{s.arr_delay} min · {head}: przyjechał" if s.arr_delay > 0 else f"{head}: przyjechał planowo"
         else:
-            title = f"{head}: +{tracked} min" if tracked > 0 else f"{head}: planowo"
+            title = f"+{tracked} min · {head}" if tracked > 0 else f"{head}: planowo"
         text = title + "\n" + _body(trip, st)
-        tags = ("skull",) if tracked > SKULL_OVER else ()
+        tags = delay_tags(tracked)
         if not done and ((last is None and tracked >= NOTIFY_MIN) or (last is not None and abs(tracked - last) >= NOTIFY_MIN)):
             st.update(notified_delay=tracked, live_text=text)
             pushes.append(Push(title, _body(trip, st), PRIO_DEFAULT, tags, trip["id"]))
