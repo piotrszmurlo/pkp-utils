@@ -191,12 +191,12 @@ class Boarding(unittest.TestCase):
         self.assertTrue(d.due(TRIP, st, DEP - timedelta(minutes=30)))
         st, p = poll(st, route(), DEP - timedelta(minutes=30))
         self.assertEqual([(x.title, x.message, x.priority, x.sequence) for x in p],
-                         [("IC 142: peron I, tor 5", "Wagon 13, miejsca 60, 64\nOdjazd Warszawa Centralna 08:53",
+                         [("IC 142: peron I, tor 5", "Wagon 13, miejsca 60, 64\nOdjazd Warszawa Centralna 08:53\nPrzyjazd Białystok 10:25",
                            d.PRIO_DEFAULT, "pkpx-board")])
         st, p = poll(st, route(), DEP - timedelta(minutes=28))
         self.assertEqual(p, [])
         st, p = poll(st, route("2026-11-28T08:56:00"), DEP - timedelta(minutes=10))
-        self.assertEqual([(x.message.splitlines()[-1], x.priority) for x in p],
+        self.assertEqual([(x.message.splitlines()[1], x.priority) for x in p],
                          [("Odjazd Warszawa Centralna 08:53 → 08:56 (+3 min)", d.PRIO_LOW)])
         self.assertFalse(d.board_to_clear(TRIP, st, DEP + timedelta(minutes=2)))  # still waiting: +3
         self.assertTrue(d.board_to_clear(TRIP, st, DEP + timedelta(minutes=3)))

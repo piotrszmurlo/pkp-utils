@@ -212,8 +212,11 @@ def _boarding(trip, st, now):
                                   st.get("track") and f"tor {st['track']}") if x) or "peron jeszcze nieznany"
     title = f"{trip['train']}: {where}"
     d = st.get("dep_delay") or 0
+    a, arr = st.get("arr_delay") or 0, dt(trip["arr"])
     body = "\n".join(x for x in (_seats(trip), f"Odjazd {trip['from']} {_hm(dt(trip['dep']))}"
-                                 + (f" → {_hm(dep)} (+{d} min)" if d > 0 else "")) if x)
+                                 + (f" → {_hm(dep)} (+{d} min)" if d > 0 else ""),
+                                 f"Przyjazd {trip['to']} {_hm(arr)}"
+                                 + (f" → {_hm(arr + timedelta(minutes=a))}" if a > 0 else "")) if x)
     text = title + "\n" + body
     if text == st.get("board_text"):
         return []
