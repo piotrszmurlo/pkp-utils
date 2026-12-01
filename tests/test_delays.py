@@ -124,9 +124,9 @@ class Pushes(unittest.TestCase):
         t = DEP - timedelta(hours=1)
         st, _ = poll({}, route(), t)
         st, p = poll(st, route(peron="III"), t)
-        self.assertEqual([x.title for x in p], ["IC 142 → Białystok: zmiana peronu"])
+        self.assertEqual([x.title for x in p], ["IC 142: zmiana peronu"])
         st, p = poll(st, route(peron="III", status="X"), t)
-        self.assertEqual([(x.title, x.priority) for x in p], [("IC 142 → Białystok: ODWOŁANY", d.PRIO_HIGH)])
+        self.assertEqual([(x.title, x.priority) for x in p], [("IC 142: ODWOŁANY", d.PRIO_HIGH)])
         self.assertTrue(st["cancelled"])
 
     def test_after_boarding_tracks_arrival(self):
@@ -148,12 +148,12 @@ class Pushes(unittest.TestCase):
         nxt = {**TRIP, "id": "pkpy", "seg": 1, "train": "IC 5", "dep": "2026-11-28T10:35:00", "arr": "2026-11-28T11:00:00"}
         r = route("2026-11-28T08:53:00", "2026-11-28T10:32:00")
         st, p = d.update(TRIP, {}, status(r), DEP + timedelta(minutes=30), nxt, {})
-        self.assertIn("IC 142 → Białystok: przesiadka zagrożona", [x.title for x in p])
+        self.assertIn("IC 142: przesiadka zagrożona", [x.title for x in p])
 
     def test_disruption_pushed_once(self):
         t = DEP - timedelta(hours=1)
         st, p = poll({}, route(komunikaty=["Awaria taboru"]), t)
-        self.assertEqual([x.title for x in p], ["IC 142 → Białystok: komunikat"])
+        self.assertEqual([x.title for x in p], ["IC 142: komunikat"])
         st, p = poll(st, route(komunikaty=["Awaria taboru"]), t + timedelta(minutes=5))
         self.assertEqual(p, [])
         self.assertEqual(st["messages"], ["Awaria taboru"])
@@ -191,7 +191,7 @@ class Boarding(unittest.TestCase):
         self.assertTrue(d.due(TRIP, st, DEP - timedelta(minutes=30)))
         st, p = poll(st, route(), DEP - timedelta(minutes=30))
         self.assertEqual([(x.title, x.message, x.priority, x.sequence) for x in p],
-                         [("IC 142 → Białystok: peron I, tor 5", "Wagon 13, miejsca 60, 64\nOdjazd Warszawa Centralna 08:53",
+                         [("IC 142: peron I, tor 5", "Wagon 13, miejsca 60, 64\nOdjazd Warszawa Centralna 08:53",
                            d.PRIO_DEFAULT, "pkpx-board")])
         st, p = poll(st, route(), DEP - timedelta(minutes=28))
         self.assertEqual(p, [])
@@ -213,7 +213,7 @@ class Boarding(unittest.TestCase):
 
     def test_sent_without_data(self):
         st, p = d.update(TRIP, {}, d.SourceError("timeout"), DEP - timedelta(minutes=20))
-        self.assertEqual([x.title for x in p], ["IC 142 → Białystok: peron jeszcze nieznany"])
+        self.assertEqual([x.title for x in p], ["IC 142: peron jeszcze nieznany"])
 
     def test_cancelled_clears(self):
         st, _ = poll({}, route(), DEP - timedelta(minutes=20))

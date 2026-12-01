@@ -210,7 +210,7 @@ def _boarding(trip, st, now):
         return []
     where = ", ".join(x for x in (st.get("platform") and f"peron {st['platform']}",
                                   st.get("track") and f"tor {st['track']}") if x) or "peron jeszcze nieznany"
-    title = f"{trip['train']} → {trip['to']}: {where}"
+    title = f"{trip['train']}: {where}"
     d = st.get("dep_delay") or 0
     body = "\n".join(x for x in (_seats(trip), f"Odjazd {trip['from']} {_hm(dt(trip['dep']))}"
                                  + (f" → {_hm(dep)} (+{d} min)" if d > 0 else "")) if x)
@@ -238,7 +238,7 @@ def update(trip, st, result, now, next_trip=None, next_st=None):
         st.setdefault("fail_since", now.isoformat())
         if not st.get("fail_notified") and now - dt(st["fail_since"]) >= FAIL_ALERT_AFTER:
             st["fail_notified"] = True
-            pushes.append(Push(f"{trip['train']} → {trip['to']}: brak danych o opóźnieniu",
+            pushes.append(Push(f"{trip['train']}: brak danych o opóźnieniu",
                                f"Nie udało się pobrać danych od {_hm(dt(st['fail_since']))}: {result}"))
         pushes += _boarding(trip, st, now)
         if finished(trip, st, now):
@@ -256,7 +256,7 @@ def update(trip, st, result, now, next_trip=None, next_st=None):
     boarded = now >= expected_departure(trip, st)
     st["boarded"] = boarded
     tracked = s.arr_delay if boarded else s.dep_delay
-    head = f"{trip['train']} → {trip['to']}"
+    head = trip["train"]  # titles get cut off on the phone; the body names the stations
 
     if s.cancelled and not st.get("cancel_notified"):
         st["cancel_notified"] = True
@@ -267,11 +267,10 @@ def update(trip, st, result, now, next_trip=None, next_st=None):
         # updates it with sound; any other change to its text updates it silently.
         last = st.get("notified_delay")
         # The delay leads the title, so it stays visible when the phone cuts the title off.
-        # The body names the stations, so the title keeps only the train.
         if done:
-            title = f"+{s.arr_delay} min · {trip['train']}: przyjechał" if s.arr_delay > 0 else f"{trip['train']}: przyjechał planowo"
+            title = f"+{s.arr_delay} min · {head}: przyjechał" if s.arr_delay > 0 else f"{head}: przyjechał planowo"
         else:
-            title = f"+{tracked} min · {trip['train']}" if tracked > 0 else f"{trip['train']}: planowo"
+            title = f"+{tracked} min · {head}" if tracked > 0 else f"{head}: planowo"
         tags = delay_tags(tracked)
         text = " ".join(tags + (title, _body(trip, st)))  # a new dot alone also updates it
         if not done and ((last is None and tracked >= NOTIFY_MIN) or (last is not None and abs(tracked - last) >= NOTIFY_MIN)):
