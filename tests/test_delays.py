@@ -114,11 +114,11 @@ class Pushes(unittest.TestCase):
         st, p = poll(st, route("2026-11-28T08:56:00"), t)
         self.assertEqual(p, [])  # +3: under the threshold
         st, p = poll(st, route("2026-11-28T09:00:00"), t)
-        self.assertEqual([x.title for x in p], ["+7 min · IC 142 → Białystok"])
+        self.assertEqual([x.title for x in p], ["+7 min · IC 142"])
         st, p = poll(st, route("2026-11-28T09:03:00"), t)
         self.assertEqual([x.priority for x in p], [d.PRIO_LOW])  # +10: only a silent update of the live notification
         st, p = poll(st, route("2026-11-28T09:05:00"), t)
-        self.assertEqual([x.title for x in p], ["+12 min · IC 142 → Białystok"])
+        self.assertEqual([x.title for x in p], ["+12 min · IC 142"])
 
     def test_platform_change_and_cancel(self):
         t = DEP - timedelta(hours=1)
@@ -133,7 +133,7 @@ class Pushes(unittest.TestCase):
         st, _ = poll({}, route(), DEP - timedelta(minutes=5))
         st, p = poll(st, route("2026-11-28T08:53:00", "2026-11-28T10:45:00"), DEP + timedelta(minutes=30))
         self.assertTrue(st["boarded"])
-        self.assertEqual([x.title for x in p if not x.clear], ["+20 min · IC 142 → Białystok"])
+        self.assertEqual([x.title for x in p if not x.clear], ["+20 min · IC 142"])
 
     def test_failure_alert_once(self):
         t = DEP - timedelta(hours=1)
@@ -166,14 +166,14 @@ class Pushes(unittest.TestCase):
     def test_live_notification_updates_in_place(self):
         t = DEP - timedelta(hours=1)
         st, p = poll({}, route("2026-11-28T09:00:00"), t)
-        self.assertEqual([(x.title, x.priority, x.sequence) for x in p], [("+7 min · IC 142 → Białystok", d.PRIO_DEFAULT, "pkpx")])
+        self.assertEqual([(x.title, x.priority, x.sequence) for x in p], [("+7 min · IC 142", d.PRIO_DEFAULT, "pkpx")])
         st, p = poll(st, route("2026-11-28T09:02:00"), t)
-        self.assertEqual([(x.title, x.priority, x.sequence) for x in p], [("+9 min · IC 142 → Białystok", d.PRIO_LOW, "pkpx")])
+        self.assertEqual([(x.title, x.priority, x.sequence) for x in p], [("+9 min · IC 142", d.PRIO_LOW, "pkpx")])
         st, p = poll(st, route("2026-11-28T09:02:00"), t)
         self.assertEqual(p, [])  # nothing changed
         end = DEP + timedelta(hours=2)
         st, p = poll(st, route("2026-11-28T09:02:00", "2026-11-28T10:35:00"), end)
-        self.assertEqual([(x.title, x.priority) for x in p], [("+10 min · IC 142 → Białystok: przyjechał", d.PRIO_LOW)])
+        self.assertEqual([(x.title, x.priority) for x in p], [("+10 min · IC 142: przyjechał", d.PRIO_LOW)])
         self.assertTrue(st["done"])
         self.assertFalse(d.to_clear(st, end + timedelta(minutes=30)))
         self.assertTrue(d.to_clear(st, end + timedelta(hours=1)))

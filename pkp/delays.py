@@ -267,10 +267,11 @@ def update(trip, st, result, now, next_trip=None, next_st=None):
         # updates it with sound; any other change to its text updates it silently.
         last = st.get("notified_delay")
         # The delay leads the title, so it stays visible when the phone cuts the title off.
+        # The body names the stations, so the title keeps only the train.
         if done:
-            title = f"+{s.arr_delay} min · {head}: przyjechał" if s.arr_delay > 0 else f"{head}: przyjechał planowo"
+            title = f"+{s.arr_delay} min · {trip['train']}: przyjechał" if s.arr_delay > 0 else f"{trip['train']}: przyjechał planowo"
         else:
-            title = f"+{tracked} min · {head}" if tracked > 0 else f"{head}: planowo"
+            title = f"+{tracked} min · {trip['train']}" if tracked > 0 else f"{trip['train']}: planowo"
         tags = delay_tags(tracked)
         text = " ".join(tags + (title, _body(trip, st)))  # a new dot alone also updates it
         if not done and ((last is None and tracked >= NOTIFY_MIN) or (last is not None and abs(tracked - last) >= NOTIFY_MIN)):
