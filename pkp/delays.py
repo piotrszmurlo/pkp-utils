@@ -271,8 +271,8 @@ def update(trip, st, result, now, next_trip=None, next_st=None):
             title = f"+{s.arr_delay} min · {head}: przyjechał" if s.arr_delay > 0 else f"{head}: przyjechał planowo"
         else:
             title = f"+{tracked} min · {head}" if tracked > 0 else f"{head}: planowo"
-        text = title + "\n" + _body(trip, st)
         tags = delay_tags(tracked)
+        text = " ".join(tags + (title, _body(trip, st)))  # a new dot alone also updates it
         if not done and ((last is None and tracked >= NOTIFY_MIN) or (last is not None and abs(tracked - last) >= NOTIFY_MIN)):
             st.update(notified_delay=tracked, live_text=text)
             pushes.append(Push(title, _body(trip, st), PRIO_DEFAULT, tags, trip["id"]))
